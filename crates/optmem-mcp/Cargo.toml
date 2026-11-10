@@ -3,15 +3,21 @@ name = "optmem-mcp"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "OptMem MCP server over stdio with pluggable storage"
+description = "OptMem MCP server over stdio or Streamable HTTP with pluggable storage"
 
 [dependencies]
 optmem = { path = "../..", version = "0.1.0" }
 optmem-agent = { path = "../optmem-agent", version = "0.1.0" }
+axum = "0.8"
 chrono = "0.4"
 clap = { version = "4", features = ["derive", "env"] }
-rmcp = { version = "3.5", default-features = false, features = ["server", "transport-io"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+rmcp = { version = "3.5", default-features = false, features = [
+    "server",
+    "transport-io",
+    "transport-streamable-http-server",
+    "transport-streamable-http-server-session",
+] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "net"] }
 
 [dev-dependencies]
 rmcp = { version = "3.5", default-features = false, features = ["client"] }

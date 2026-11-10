@@ -274,8 +274,8 @@ that manage that loop themselves, including the MCP server below.
 
 ## MCP Server
 
-`optmem-mcp` is a standalone stdio server, plus a reusable `OptMemServer<S>` for
-embedding with any storage backend. It uses rmcp for initialization, discovery,
+`optmem-mcp` is a standalone server over stdio or Streamable HTTP, plus a reusable
+`OptMemServer<S>` for embedding with any storage backend. It uses rmcp for initialization, discovery,
 tool calls, protocol negotiation, and transport. Storage calls run on blocking
 workers, not the async event loop. Stdout contains only protocol messages;
 startup errors go to stderr. No model API key, Python runtime, or HTTP port is
@@ -310,6 +310,45 @@ A typical stdio client configuration (the surrounding format is client-specific)
 For local development, build with `cargo build -p optmem-mcp` and point the client
 at `target/debug/optmem-mcp`. Running `cargo run -p optmem-mcp -- --init` also starts
 the stdio server, but it waits for MCP input rather than opening a web UI.
+
+### Remote over HTTP
+
+`--transport http` serves the same tools over MCP Streamable HTTP, so a client on
+another machine starts no process. Without `--token-file` the endpoint is open to
+anyone who can reach the port.
+
+```sh
+mkdir -p ~/.config/optmem
+openssl rand -hex 32 > ~/.config/optmem/mcp-token
+chmod 600 ~/.config/optmem/mcp-token
+optmem-mcp --transport http --bind 100.64.0.3:8787 \
+  --allowed-host fazuh-omarchy:8787 \
+  --token-file ~/.config/optmem/mcp-token
+```
+
+- `--bind` is the listen address. The Tailscale address (`tailscale ip -4`) keeps
+  the port off LAN and public interfaces.
+- `--allowed-host` adds an accepted `Host` header. The bind address, `localhost`
+  and `127.0.0.1` are accepted already; a request whose `Host` is not in the list
+  is rejected.
+- `--token-file` requires `Authorization: Bearer <token>` on every request except
+  `GET /healthz`. The file must hold at least 16 bytes.
+- Sessions are in-memory. A restart drops them and the client initializes again;
+  the memory on disk is unaffected.
+
+Client configuration:
+
+```json
+{
+  "mcpServers": {
+    "optmem": {
+      "type": "http",
+      "url": "http://100.64.0.3:8787/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
 
 The default catalog has five tools: `memory_note`, `memory_recall`, `memory_zoom`,
 `memory_wake`, and `memory_nap`. `--allow-forget` adds `memory_forget`.
