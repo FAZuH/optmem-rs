@@ -132,7 +132,7 @@ fn multiple_processes_append_without_id_collisions() {
     }
     let bytes = fs::read(temp.path().join("LOG.txt")).unwrap();
     assert_eq!(bytes.len(), 16 * 320);
-    for (i, record) in bytes.chunks_exact(320).enumerate() {
+    for (i, record) in bytes.as_chunks::<320>().0.iter().enumerate() {
         assert!(record.starts_with(format!("#{i} ").as_bytes()));
     }
 }

@@ -9,7 +9,7 @@ use std::{
 use chrono::Local;
 use clap::{Parser, Subcommand};
 use optmem::{
-    Block, CompressionRequest, ConfigKey, Error, OptMem, Result, SummaryStatus, Wake,
+    Block, CompressionRequest, ConfigKey, Error, OptMem, Result, SummaryStatus, Wake, instructions,
     settings::AppSettings, storage::FileStorage,
 };
 
@@ -26,6 +26,9 @@ struct Cli {
     /// Override storage_dir from the user config for this command
     #[arg(long, global = true, env = "MEMORY_DIR")]
     memory_dir: Option<PathBuf>,
+    /// Write the markdown memory snapshot here after every update
+    #[arg(long, global = true, env = "OPTMEM_INSTRUCTION_PATH")]
+    instruction_path: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -125,6 +128,9 @@ fn run(cli: Cli, out: &mut String) -> Result<bool> {
             dir.display()
         )
         .unwrap();
+        if let Some(path) = settings.instruction_path(cli.instruction_path.as_deref())? {
+            writeln!(out, "instruction  {}", path.display()).unwrap();
+        }
         for (key, value) in [
             (ConfigKey::WakeLines, config.wake_lines),
             (ConfigKey::EntryChars, config.entry_chars),
@@ -142,12 +148,16 @@ fn run(cli: Cli, out: &mut String) -> Result<bool> {
         return Ok(true);
     }
     let dir = settings.storage_dir(cli.memory_dir.as_deref())?;
+    let instruction_path = settings.instruction_path(cli.instruction_path.as_deref())?;
     let mut me = String::from("memo");
     if cli.config_file.is_some() {
         write!(me, " --config {}", shell_quote(settings.path())).unwrap();
     }
     if cli.memory_dir.is_some() {
         write!(me, " --memory-dir {}", shell_quote(&dir)).unwrap();
+    }
+    if let Some(path) = &instruction_path {
+        write!(me, " --instruction-path {}", shell_quote(path)).unwrap();
     }
     let fresh = !dir.is_dir();
     let storage = if matches!(cli.command, Command::Init) {
@@ -165,6 +175,12 @@ fn run(cli: Cli, out: &mut String) -> Result<bool> {
         settings
     };
     let memory = OptMem::with_config(storage, config)?;
+    let refresh = |memory: &OptMem<FileStorage>| -> Result<()> {
+        match &instruction_path {
+            Some(path) => instructions::refresh(memory, path),
+            None => Ok(()),
+        }
+    };
     match cli.command {
         Command::Init => {
             if fresh {
@@ -192,12 +208,14 @@ fn run(cli: Cli, out: &mut String) -> Result<bool> {
                 )
                 .unwrap();
             }
-            out.push_str("\nPaste this at the top of your agent's AGENTS.md (or CLAUDE.md):\n\n");
+            out.push_str("\nPaste this at the top of your agent's instruction file:\n\n");
             out.push_str(include_str!("setup.md"));
+            refresh(&memory)?;
         }
         Command::Note { text } => {
             let entry = memory.note(Local::now().date_naive(), &text)?;
             writeln!(out, "Saved as #{}.", entry.id).unwrap();
+            refresh(&memory)?;
             if let Some(request) = memory
                 .next_compression(Some(entry.id + 1))
                 .map_err(|e| recovery(e, &me))?
@@ -218,11 +236,13 @@ fn run(cli: Cli, out: &mut String) -> Result<bool> {
                     }
                     SummaryStatus::NothingPending => {
                         out.push_str("Nothing left to compress.\n");
+                        refresh(&memory)?;
                         return Ok(true);
                     }
                 }
                 out.push('\n');
             }
+            refresh(&memory)?;
             if let Some(request) = memory
                 .next_compression(None)
                 .map_err(|e| recovery(e, &me))?
@@ -313,6 +333,7 @@ fn run(cli: Cli, out: &mut String) -> Result<bool> {
                 gone[0]
             )
             .unwrap();
+            refresh(&memory)?;
         }
         Command::Config { .. } => {
             unreachable!("config is handled without opening storage");
@@ -336,6 +357,7 @@ fn run(cli: Cli, out: &mut String) -> Result<bool> {
                 )
                 .unwrap();
             }
+            refresh(&memory)?;
         }
     }
     Ok(true)

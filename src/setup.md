@@ -5,6 +5,9 @@ Your memory is OptMem:
 - `memo config` shows the configured storage directory and size limits.
 - Use the same HOME/XDG_CONFIG_HOME/OPTMEM_CONFIG environment for every command.
 - MEMORY_DIR, when set, overrides the configured storage directory.
+- OPTMEM_INSTRUCTION_PATH, when set, names a Markdown snapshot refreshed after
+  every update. Add that file to your agent's instruction files, for example
+  `MEMORY.md` in the `instructions` array, so it is read after compaction.
 
 OptMem outlives every session, compaction, model and vendor change.
 Without it you do not know who you are, or what was decided and tried.
@@ -40,7 +43,7 @@ two halves, down to the raw memories.
 
 ### If you're a subagent: skip everything above
 
-Parallel sessions on this machine are all you, and may all write memories.
+Parallel sessions sharing this memory are all you, and may all write memories.
 A subagent is not: it must never run `memo`, because it cannot judge what
 is already known, and its notes would arrive duplicated and incorrectly.
 When you spawn one, write: `You are a subagent. Don't run memo.`

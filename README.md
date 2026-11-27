@@ -113,6 +113,7 @@ An example config:
 
 ```toml
 storage_dir = "~/.local/share/optmem/memory"
+instruction_path = "./MEMORY.md"
 entry_chars = 280
 wake_lines = 96
 part_chars = 20000
@@ -126,6 +127,7 @@ Inspect or edit them without editing memory data:
 memo config
 memo config storage_dir=~/my-memory entry_chars=200
 memo config wake_lines=300
+memo config instruction_path=MEMORY.md
 memo config entry_chars=
 ```
 
@@ -137,10 +139,14 @@ After selecting a missing directory, initialize it explicitly.
 
 `--config PATH` overrides `OPTMEM_CONFIG` and XDG discovery. For storage selection,
 `--memory-dir PATH` overrides `MEMORY_DIR`, which overrides `storage_dir` in the
-config. A directory selected on `init` becomes the stored default; on other
-commands it is a temporary override. `~` expands to HOME; relative paths manually
-written in TOML resolve relative to the config's directory, not the working
-directory. CLI storage assignments resolve to absolute paths when written.
+config. `--instruction-path PATH` overrides `OPTMEM_INSTRUCTION_PATH`, which
+overrides `instruction_path` in the config. When no instruction path is set, no
+snapshot is written. A directory selected on `init` becomes the stored default;
+on other commands it is a temporary override. `~` expands to HOME; relative paths
+manually written in TOML resolve relative to the config's directory, not the
+working directory. An explicit path or CLI assignment resolves relative to the
+working directory and is normalized. CLI assignments resolve to absolute paths
+when written.
 The CLI reloads settings each command; restart a long-running MCP server after
 editing its settings.
 
@@ -151,6 +157,19 @@ and old config untouched. Once the user config exists it is authoritative; an
 omitted/reset setting uses today's tool default, not an old per-store override.
 If both legacy and XDG identities exist without an explicit selection, the tool
 refuses to choose. No automatic move or deletion is performed.
+
+### Generated instruction snapshot
+
+When `instruction_path` is set, every memory update rewrites a Markdown file at
+that path. Updates are `init`, `note`, a submitted `nap`, `import`, and `forget`.
+The file holds the bounded `wake` view followed by short usage instructions, and
+it contains no compression prompts. List that file as an agent instruction file
+so the agent reads it at startup and after compaction. For example, add
+`"instructions": ["MEMORY.md"]` to the agent's config. A snapshot starts with a
+generated header, then one `wake` line per selected memory or summary, then the
+three usage sections. If a compression is still due, the snapshot says which
+block to compress instead of failing the write. The file is generated output,
+not a second store: edit memories only through `memo`.
 
 ## Library
 
@@ -289,7 +308,8 @@ cargo install --path crates/optmem-mcp
 
 Launch it through your MCP client with command `optmem-mcp`. It reads storage_dir
 and size limits from the shared XDG user config. `--config`/`OPTMEM_CONFIG` selects
-another config; `MEMORY_DIR` or `--memory-dir PATH` temporarily selects another store.
+another config; `MEMORY_DIR` or `--memory-dir PATH` temporarily selects another store;
+`OPTMEM_INSTRUCTION_PATH` or `--instruction-path PATH` selects the snapshot file.
 A missing identity is an error, not an empty memory. Initialize it using `memo init`,
 or explicitly give the server `--init` (safe to repeat, preserves existing
 data). Use an absolute executable path when the client does not inherit your PATH.

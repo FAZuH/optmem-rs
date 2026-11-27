@@ -18,6 +18,9 @@ struct Cli {
     /// Override storage_dir from the user config
     #[arg(long, env = "MEMORY_DIR")]
     memory_dir: Option<PathBuf>,
+    /// Write the markdown memory snapshot here after every update
+    #[arg(long, env = "OPTMEM_INSTRUCTION_PATH")]
+    instruction_path: Option<PathBuf>,
     /// Explicitly initialize the memory before serving (idempotent)
     #[arg(long)]
     init: bool,
@@ -73,6 +76,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         settings.initialize(&path, &config)?;
     }
     let memory = Arc::new(OptMem::with_config(storage, config)?);
+    let instruction_path = settings.instruction_path(cli.instruction_path.as_deref())?;
     let policy = if cli.read_only {
         ToolPolicy::read_only()
     } else {
@@ -81,7 +85,11 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             allow_forget: cli.allow_forget,
         }
     };
-    let server = OptMemServer::new(MemoryTools::new(memory).with_policy(policy));
+    let tools = MemoryTools::new(memory)
+        .with_policy(policy)
+        .with_caller_managed_lifecycle()
+        .with_instruction_path(instruction_path);
+    let server = OptMemServer::new(tools);
     let service = server.serve(stdio()).await?;
     let cancellation = service.cancellation_token();
     tokio::select! {

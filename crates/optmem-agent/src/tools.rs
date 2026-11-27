@@ -1,7 +1,7 @@
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use chrono::NaiveDate;
-use optmem::{Block, Error, OptMem, Wake, storage::Storage};
+use optmem::{Block, Error, OptMem, Wake, instructions, storage::Storage};
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, ErrorData, JsonObject, Tool, ToolAnnotations,
 };
@@ -43,6 +43,7 @@ pub struct MemoryTools<S: Storage> {
     memory: Arc<OptMem<S>>,
     policy: ToolPolicy,
     caller_managed_lifecycle: bool,
+    instruction_path: Option<PathBuf>,
 }
 
 impl<S: Storage> Clone for MemoryTools<S> {
@@ -51,6 +52,7 @@ impl<S: Storage> Clone for MemoryTools<S> {
             memory: self.memory.clone(),
             policy: self.policy,
             caller_managed_lifecycle: self.caller_managed_lifecycle,
+            instruction_path: self.instruction_path.clone(),
         }
     }
 }
@@ -61,6 +63,22 @@ impl<S: Storage> MemoryTools<S> {
             memory,
             policy: ToolPolicy::default(),
             caller_managed_lifecycle: false,
+            instruction_path: None,
+        }
+    }
+
+    /// Refresh a markdown instruction file after each successful write. A
+    /// snapshot failure is reported on stderr, since the memory write succeeded.
+    pub fn with_instruction_path(mut self, path: Option<PathBuf>) -> Self {
+        self.instruction_path = path;
+        self
+    }
+
+    fn refresh(&self) {
+        if let Some(path) = &self.instruction_path
+            && let Err(error) = instructions::refresh(&self.memory, path)
+        {
+            eprintln!("optmem-agent: instruction snapshot: {error}");
         }
     }
 
@@ -191,6 +209,9 @@ impl<S: Storage> MemoryTools<S> {
                         ));
                     }
                 };
+                if submission.is_some() {
+                    self.refresh();
+                }
                 let (next_compression, maintenance_warning) = match self
                     .memory
                     .next_compression(None)
@@ -218,6 +239,7 @@ impl<S: Storage> MemoryTools<S> {
                 let params: NoteParams = arguments(request.arguments)?;
                 match self.memory.note(date, &params.text) {
                     Ok(memory) => {
+                        self.refresh();
                         let (compression_pending, maintenance_warning) =
                             match self.memory.pending_count(None) {
                                 Ok(count) => (Some(count), None),
@@ -266,10 +288,13 @@ impl<S: Storage> MemoryTools<S> {
                 let params: BlockParams = arguments(request.arguments)?;
                 let block = parse_block(&params.block)?;
                 match self.memory.forget(block) {
-                    Ok(gone) => success(ForgetOutput {
-                        requested_block: block.to_string(),
-                        invalidated_blocks: gone.into_iter().map(|b| b.to_string()).collect(),
-                    }),
+                    Ok(gone) => {
+                        self.refresh();
+                        success(ForgetOutput {
+                            requested_block: block.to_string(),
+                            invalidated_blocks: gone.into_iter().map(|b| b.to_string()).collect(),
+                        })
+                    }
                     Err(error) => failure::<ForgetOutput>(error),
                 }
             }

@@ -4,7 +4,7 @@
 use std::{
     fs::{self, OpenOptions},
     io::Write,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use fs2::FileExt;
@@ -25,6 +25,8 @@ use crate::{
 struct Values {
     #[serde(skip_serializing_if = "Option::is_none")]
     storage_dir: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instruction_path: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     entry_chars: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,6 +71,15 @@ impl Values {
         {
             return Err(Error::Invalid(
                 "storage_dir must not be empty; omit it to use the default.".into(),
+            ));
+        }
+        if self
+            .instruction_path
+            .as_ref()
+            .is_some_and(|p| p.as_os_str().is_empty())
+        {
+            return Err(Error::Invalid(
+                "instruction_path must not be empty; omit it to disable snapshots.".into(),
             ));
         }
         Config::from_overrides(&self.sizes())?;
@@ -160,6 +171,23 @@ impl AppSettings {
         Ok(default)
     }
 
+    /// Markdown snapshot path: explicit override > config > none. Explicit paths
+    /// resolve from the working directory; config paths resolve from the config
+    /// file's directory. None means snapshot generation is disabled.
+    pub fn instruction_path(&self, selected: Option<&Path>) -> Result<Option<PathBuf>> {
+        if let Some(path) = selected.filter(|p| !p.as_os_str().is_empty()) {
+            return Ok(Some(resolve(path, self.home.as_deref(), &current_dir()?)?));
+        }
+        match &self.values.instruction_path {
+            Some(path) => Ok(Some(resolve(
+                path,
+                self.home.as_deref(),
+                self.path.parent().expect("absolute config path"),
+            )?)),
+            None => Ok(None),
+        }
+    }
+
     /// Once a user config exists it is authoritative. Legacy store sizes are read
     /// only before that point, then copied to the new user config on init/update.
     pub fn memory_config(&self, dir: &Path) -> Result<Config> {
@@ -222,6 +250,17 @@ impl AppSettings {
                     )?)
                 };
                 changes.push(Change::Storage(value));
+            } else if key == "INSTRUCTION_PATH" {
+                let value = if value.is_empty() {
+                    None
+                } else {
+                    Some(resolve(
+                        Path::new(value),
+                        self.home.as_deref(),
+                        &current_dir()?,
+                    )?)
+                };
+                changes.push(Change::Instruction(value));
             } else {
                 let key: ConfigKey = key.parse()?;
                 let value = if value.is_empty() {
@@ -243,7 +282,7 @@ impl AppSettings {
         }
         let requested_storage = changes.iter().rev().find_map(|change| match change {
             Change::Storage(path) => Some(path.as_deref()),
-            Change::Size(_, _) => None,
+            Change::Instruction(_) | Change::Size(_, _) => None,
         });
         let dir = match requested_storage {
             Some(Some(path)) => path.to_path_buf(),
@@ -261,6 +300,7 @@ impl AppSettings {
             for change in changes {
                 match change {
                     Change::Storage(path) => values.storage_dir = path,
+                    Change::Instruction(path) => values.instruction_path = path,
                     Change::Size(key, value) => values.set_size(key, value),
                 }
             }
@@ -340,6 +380,7 @@ fn locations(home: Option<&Path>) -> (Option<PathBuf>, Option<PathBuf>) {
 
 enum Change {
     Storage(Option<PathBuf>),
+    Instruction(Option<PathBuf>),
     Size(ConfigKey, Option<usize>),
 }
 
@@ -370,9 +411,20 @@ fn resolve(path: &Path, home: Option<&Path>, base: &Path) -> Result<PathBuf> {
     } else {
         path.into()
     };
-    Ok(if path.is_absolute() {
+    let joined = if path.is_absolute() {
         path
     } else {
         base.join(path)
-    })
+    };
+    let mut normalized = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    Ok(normalized)
 }

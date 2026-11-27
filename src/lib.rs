@@ -11,6 +11,7 @@
 
 mod blocks;
 mod error;
+pub mod instructions;
 mod model;
 pub mod settings;
 pub mod storage;
